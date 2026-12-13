@@ -1,0 +1,12 @@
+C:\Users\csolo\Documents\microphone\launcher\bin\Release\net8.0-windows\win-x64\VozStudioAI.exe
+C:\Users\csolo\Documents\microphone\launcher\bin\Release\net8.0-windows\win-x64\VozStudioAI.deps.json
+C:\Users\csolo\Documents\microphone\launcher\bin\Release\net8.0-windows\win-x64\VozStudioAI.runtimeconfig.json
+C:\Users\csolo\Documents\microphone\launcher\bin\Release\net8.0-windows\win-x64\VozStudioAI.dll
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\VozStudioAI.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\VozStudioAI.AssemblyInfoInputs.cache
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\VozStudioAI.AssemblyInfo.cs
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\VozStudioAI.csproj.CoreCompileInputs.cache
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\VozStudioAI.dll
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\refint\VozStudioAI.dll
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\VozStudioAI.genruntimeconfig.cache
+C:\Users\csolo\Documents\microphone\launcher\obj\Release\net8.0-windows\win-x64\ref\VozStudioAI.dll

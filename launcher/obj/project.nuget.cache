@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "PZmD4AJ2d60=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\csolo\\Documents\\microphone\\launcher\\VozStudioAI.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\csolo\\.nuget\\packages\\microsoft.net.illink.tasks\\8.0.34\\microsoft.net.illink.tasks.8.0.34.nupkg.sha512"
+  ],
+  "logs": []
+}

@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VozStudio AI — Estudio de Voz con IA</title>
+  <link rel="icon" type="image/png" href="/static/icon.png" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="9" y="2" width="6" height="11" rx="3" />
+            <path d="M5 10a7 7 0 0 0 14 0" />
+            <line x1="12" y1="17" x2="12" y2="22" />
+            <line x1="8" y1="22" x2="16" y2="22" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>VozStudio AI</h1>
+            <span class="pill pill-cyan">48 kHz Full-Band</span>
+          </div>
+          <p class="brand-subtitle" id="hw-status-label">Iniciando motor de IA...</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="metric-chip" title="Latencia de procesamiento por bloque de 10.67 ms">
+          <span class="dot" id="stream-dot"></span>
+          <span id="stream-status-text">Conectando...</span>
+          <span class="divider">·</span>
+          <span id="latency-readout">0.0 ms</span>
+        </div>
+
+        <button class="btn-subtle" id="btn-open-startup" type="button">
+          <span class="startup-dot" id="header-startup-dot"></span>
+          <span id="header-startup-text">Inicio Windows: Inactivo</span>
+        </button>
+
+        <div class="master-control">
+          <button class="btn-master active" id="btn-master-toggle" type="button">
+            <span class="power-dot"></span>
+            <span id="master-toggle-label">Audio Mejorado ACTIVO</span>
+          </button>
+          <button class="help-btn" type="button" data-help="master_bypass" aria-label="Ayuda sobre Procesamiento Maestro">?</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Grid -->
+    <main class="main-content">
+      <!-- Audio Routing & Live Studio Metering -->
+      <section class="panel routing-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>Enrutamiento y Monitorización en Vivo</h2>
+            <button class="help-btn" type="button" data-help="routing" aria-label="Ayuda sobre Enrutamiento">?</button>
+          </div>
+          <div class="panel-header-actions">
+            <button class="btn-subtle" id="btn-refresh-devices" type="button">Actualizar dispositivos</button>
+          </div>
+        </div>
+
+        <div class="routing-grid">
+          <div class="field-group">
+            <label for="select-input">Micrófono de Entrada (Físico)</label>
+            <select id="select-input"></select>
+          </div>
+          <div class="routing-arrow" aria-hidden="true">→ IA 48 kHz →</div>
+          <div class="field-group">
+            <label for="select-output">Salida Virtual Mejorada</label>
+            <select id="select-output"></select>
+          </div>
+        </div>
+
+        <div class="info-banner success" id="routing-banner">
+          <strong>Listo para reuniones y streaming:</strong> En Zoom, Discord, Teams u OBS selecciona
+          <code>CABLE Output (VB-Audio Virtual Cable)</code> como tu micrófono.
+        </div>
+        <div class="info-banner error hidden" id="stream-error-banner"></div>
+
+        <!-- Live Meters & Spectrum -->
+        <div class="telemetry-grid">
+          <div class="meters-card">
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Entrada Original</span>
+                <span class="db-val" id="in-db-text">-90.0 dB</span>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill meter-in" id="meter-in-bar"></div>
+              </div>
+            </div>
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Salida Mejorada</span>
+                <span class="db-val" id="out-db-text">-90.0 dB</span>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill meter-out" id="meter-out-bar"></div>
+              </div>
+            </div>
+
+            <div class="telemetry-badges">
+              <div class="t-badge">
+                <span class="t-label">Voz IA (Silero VAD)</span>
+                <span class="t-val" id="vad-badge">En silencio (0%)</span>
+              </div>
+              <div class="t-badge">
+                <span class="t-label">Ruido Suprimido</span>
+                <span class="t-val" id="nr-badge">0.0 dB</span>
+              </div>
+              <div class="t-badge">
+                <span class="t-label">Auto-Ganancia IA</span>
+                <span class="t-val" id="agc-badge">+0.0 dB</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="spectrum-card">
+            <div class="spectrum-header">
+              <span>Espectro de Voz en Tiempo Real (80 Hz – 16 kHz)</span>
+              <span class="spectrum-hint" id="bypass-indicator">Procesamiento Activo</span>
+            </div>
+            <canvas id="spectrum-canvas" width="560" height="110"></canvas>
+          </div>
+        </div>
+
+        <!-- Tools Bar: 5s A/B Test + Live Headphone Monitor -->
+        <div class="tools-row">
+          <div class="tool-box">
+            <div class="tool-box-head">
+              <div class="title-with-help">
+                <h3>Prueba Rápida (Antes vs Después)</h3>
+                <button class="help-btn" type="button" data-help="ab_test" aria-label="Ayuda sobre Prueba Antes vs Después">?</button>
+              </div>
+              <button class="btn-primary" id="btn-record-ab" type="button">Grabar prueba 5s</button>
+            </div>
+            <div class="ab-progress hidden" id="ab-progress-wrap">
+              <div class="ab-progress-bar" id="ab-progress-bar"></div>
+              <span id="ab-progress-text">Habla ahora... 0%</span>
+            </div>
+            <div class="ab-players hidden" id="ab-players">
+              <div class="ab-player-item">
+                <span>Original (Micrófono Crudo)</span>
+                <audio id="audio-raw" controls preload="none"></audio>
+              </div>
+              <div class="ab-player-item">
+                <span>Mejorada (VozStudio AI)</span>
+                <audio id="audio-proc" controls preload="none"></audio>
+              </div>
+            </div>
+          </div>
+
+          <div class="tool-box">
+            <div class="tool-box-head">
+              <div class="title-with-help">
+                <h3>Escucharme en Vivo (Solo Auriculares)</h3>
+                <button class="help-btn" type="button" data-help="monitor" aria-label="Ayuda sobre Monitor en Vivo">?</button>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-monitor" />
+                <span class="slider-track"></span>
+              </label>
+            </div>
+            <div class="monitor-controls">
+              <select id="select-monitor"></select>
+              <div class="inline-slider">
+                <span>Volumen</span>
+                <input type="range" id="range-monitor-vol" min="0" max="100" value="70" />
+                <span id="val-monitor-vol">70%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Presets Strip -->
+      <section class="panel presets-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>Presets Pre-cargados</h2>
+            <button class="help-btn" type="button" data-help="presets" aria-label="Ayuda sobre Presets">?</button>
+          </div>
+          <button class="btn-subtle" id="btn-save-custom" type="button">Guardar ajuste actual en Personalizado</button>
+        </div>
+        <div class="presets-grid" id="presets-grid"></div>
+      </section>
+
+      <!-- 5 AI & Studio Enhancement Modules -->
+      <section class="modules-grid">
+        <!-- 1. Noise Suppression -->
+        <article class="module-card" id="card-noise_suppression">
+          <div class="module-head">
+            <div class="module-title-block">
+              <div class="title-with-help">
+                <h3>Eliminación de Ruido IA</h3>
+                <button class="help-btn" type="button" data-help="noise_suppression" aria-label="Ayuda Eliminación de Ruido">?</button>
+              </div>
+              <span class="module-sub">DeepFilterNet3 · 48 kHz Full-Band</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="mod-noise-enabled" />
+              <span class="slider-track"></span>
+            </label>
+          </div>
+          <div class="module-body">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Intensidad de limpieza IA</span>
+                <span class="slider-value" id="val-noise-strength">75%</span>
+              </div>
+              <input type="range" id="range-noise-strength" min="0" max="100" value="75" />
+            </div>
+            <p class="module-hint">Elimina ventiladores, teclado, estática USB y ruido de fondo conservando el timbre natural.</p>
+          </div>
+        </article>
+
+        <!-- 2. Echo Cancellation -->
+        <article class="module-card" id="card-echo_cancellation">
+          <div class="module-head">
+            <div class="module-title-block">
+              <div class="title-with-help">
+                <h3>Eliminación de Eco y Reverberación</h3>
+                <button class="help-btn" type="button" data-help="echo_cancellation" aria-label="Ayuda Eliminación de Eco">?</button>
+              </div>
+              <span class="module-sub">Desreverberación Espectral + IA</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="mod-echo-enabled" />
+              <span class="slider-track"></span>
+            </label>
+          </div>
+          <div class="module-body">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Reducción de eco de habitación</span>
+                <span class="slider-value" id="val-echo-strength">55%</span>
+              </div>
+              <input type="range" id="range-echo-strength" min="0" max="100" value="55" />
+            </div>
+            <div class="sub-toggles">
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Puerta de Eco IA (Silero VAD)</span>
+                  <button class="help-btn" type="button" data-help="ai_tail_gate" aria-label="Ayuda Puerta de Eco IA">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-echo-tail" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 3. Voice Clarity (Anti-Canned / Anti-Muffled) -->
+        <article class="module-card" id="card-voice_clarity">
+          <div class="module-head">
+            <div class="module-title-block">
+              <div class="title-with-help">
+                <h3>Aclarar la Voz (Anti-Apagado)</h3>
+                <button class="help-btn" type="button" data-help="voice_clarity" aria-label="Ayuda Aclarar la Voz">?</button>
+              </div>
+              <span class="module-sub">Anti-Enlatado + Presencia + Excitador</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="mod-clarity-enabled" />
+              <span class="slider-track"></span>
+            </label>
+          </div>
+          <div class="module-body">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Nitidez y brillo vocal</span>
+                <span class="slider-value" id="val-clarity-strength">75%</span>
+              </div>
+              <input type="range" id="range-clarity-strength" min="0" max="100" value="75" />
+            </div>
+            <div class="sub-toggles">
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Filtro Anti-Enlatado (300–750 Hz)</span>
+                  <button class="help-btn" type="button" data-help="anti_canned" aria-label="Ayuda Anti-Enlatado">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-clarity-anticanned" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Claridad Adaptativa IA</span>
+                  <button class="help-btn" type="button" data-help="adaptive_ai" aria-label="Ayuda Claridad Adaptativa IA">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-clarity-adaptive" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 4. Voice Enhancement (Broadcast Studio) -->
+        <article class="module-card" id="card-voice_enhancement">
+          <div class="module-head">
+            <div class="module-title-block">
+              <div class="title-with-help">
+                <h3>Mejorar la Voz (Estudio Broadcast)</h3>
+                <button class="help-btn" type="button" data-help="voice_enhancement" aria-label="Ayuda Mejorar la Voz">?</button>
+              </div>
+              <span class="module-sub">Calidez + Compresor + De-Esser</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="mod-enh-enabled" />
+              <span class="slider-track"></span>
+            </label>
+          </div>
+          <div class="module-body">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Presencia de estudio</span>
+                <span class="slider-value" id="val-enh-strength">60%</span>
+              </div>
+              <input type="range" id="range-enh-strength" min="0" max="100" value="60" />
+            </div>
+            <div class="sub-toggles">
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Calidez Vocal</span>
+                  <button class="help-btn" type="button" data-help="warmth" aria-label="Ayuda Calidez Vocal">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-enh-warmth" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Compresor de Estudio</span>
+                  <button class="help-btn" type="button" data-help="compressor" aria-label="Ayuda Compresor">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-enh-compressor" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>De-Esser (Suavizar 'S')</span>
+                  <button class="help-btn" type="button" data-help="de_esser" aria-label="Ayuda De-Esser">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-enh-deesser" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 5. Gain Boost & AI Auto-Gain -->
+        <article class="module-card module-card-wide" id="card-gain_boost">
+          <div class="module-head">
+            <div class="module-title-block">
+              <div class="title-with-help">
+                <h3>Mejorar la Ganancia y Nivelación</h3>
+                <button class="help-btn" type="button" data-help="gain_boost" aria-label="Ayuda Mejorar Ganancia">?</button>
+              </div>
+              <span class="module-sub">Preamplificador Limpio + Auto-Ganancia Silero VAD + Limitador</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="mod-gain-enabled" />
+              <span class="slider-track"></span>
+            </label>
+          </div>
+          <div class="module-body module-body-wide">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Refuerzo de Ganancia (Preamplificador)</span>
+                <span class="slider-value" id="val-gain-db">+8.0 dB</span>
+              </div>
+              <input type="range" id="range-gain-db" min="0" max="24" step="0.5" value="8" />
+            </div>
+            <div class="sub-toggles sub-toggles-row">
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Auto-Ganancia Inteligente IA (-14 dBFS)</span>
+                  <button class="help-btn" type="button" data-help="auto_gain" aria-label="Ayuda Auto-Ganancia IA">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-gain-auto" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+              <div class="sub-toggle-item">
+                <div class="title-with-help">
+                  <span>Limitador Anti-Distorsión (-1 dBFS)</span>
+                  <button class="help-btn" type="button" data-help="limiter" aria-label="Ayuda Limitador">?</button>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="mod-gain-limiter" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- System, AI Hardware & Windows Startup -->
+      <section class="panel settings-panel">
+        <div class="settings-grid">
+          <div class="settings-box">
+            <div class="title-with-help">
+              <h3>Motor de Cómputo de IA</h3>
+              <button class="help-btn" type="button" data-help="compute_device" aria-label="Ayuda Motor de Cómputo">?</button>
+            </div>
+            <select id="select-compute">
+              <option value="auto">Automático (Más rápido y estable)</option>
+              <option value="cuda">Intentar GPU NVIDIA CUDA (RTX 4080)</option>
+              <option value="cpu">CPU Multi-Hilo (Ryzen 9 5900X)</option>
+            </select>
+            <p class="settings-note" id="compute-detail">Detectando hardware...</p>
+          </div>
+
+          <div class="settings-box" id="startup-section">
+            <div class="settings-box-head">
+              <div class="title-with-help">
+                <h3>Inicio con Windows</h3>
+                <button class="help-btn" type="button" data-help="windows_startup" aria-label="Ayuda Inicio con Windows">?</button>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-startup-enabled" />
+                <span class="slider-track"></span>
+              </label>
+            </div>
+            <div class="sub-toggles">
+              <div class="sub-toggle-item">
+                <span>Iniciar minimizado en bandeja del sistema</span>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="toggle-startup-minimized" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+              <div class="sub-toggle-item">
+                <span>Preguntarme al abrir la app si está desactivado</span>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="toggle-startup-ask" />
+                  <span class="slider-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Interactive ? Help Popover -->
+  <div class="help-popover hidden" id="help-popover" role="dialog" aria-modal="false">
+    <div class="help-popover-head">
+      <div>
+        <h4 id="help-title">Ayuda</h4>
+        <span class="help-tech" id="help-tech"></span>
+      </div>
+      <button class="close-x" id="help-close" type="button" aria-label="Cerrar ayuda">×</button>
+    </div>
+    <div class="help-popover-body">
+      <div class="help-block">
+        <span class="help-label">¿Qué hace?</span>
+        <p id="help-what"></p>
+      </div>
+      <div class="help-block help-on">
+        <span class="help-label">Si la activas:</span>
+        <p id="help-when-on"></p>
+      </div>
+      <div class="help-block help-off">
+        <span class="help-label">Si la desactivas:</span>
+        <p id="help-when-off"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Windows Startup Prompt Modal -->
+  <div class="modal-backdrop hidden" id="startup-modal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-startup-title">
+      <h3 id="modal-startup-title">¿Deseas iniciar VozStudio AI al arrancar Windows?</h3>
+      <p>
+        Si activas el inicio automático, tu micrófono virtual mejorado con IA estará listo en
+        segundo plano desde el primer momento para tus reuniones y streams.
+      </p>
+      <label class="modal-checkbox">
+        <input type="checkbox" id="modal-startup-minimized" checked />
+        <span>Iniciar minimizado en la bandeja del sistema (silencioso)</span>
+      </label>
+      <div class="modal-actions">
+        <button class="btn-primary" id="modal-btn-yes" type="button">Sí, activar al arrancar</button>
+        <button class="btn-subtle" id="modal-btn-later" type="button">Ahora no (preguntarme después)</button>
+        <button class="btn-ghost" id="modal-btn-never" type="button">No, lo activaré manualmente</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
