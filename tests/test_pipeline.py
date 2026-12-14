@@ -385,3 +385,63 @@ def test_voice_enhancement_deesser_attenuates_sibilance_even_at_quiet_levels() -
     in_rms = float(np.sqrt(np.mean(clean_vowel[n // 2 : len(out_clean)] ** 2)))
     out_rms = float(np.sqrt(np.mean(out_clean[n // 2 :] ** 2)))
     assert out_rms > in_rms * 0.95
+
+
+def test_de_plosive_suppresses_pop_burst_without_thinning_voice() -> None:
+    from app.audio.dsp_modules import DePlosiveProcessor
+
+    # 1. Simulated low-frequency wind/plosive burst ("p" / "b")
+    n_pop = int(0.5 * SAMPLE_RATE)
+    t_pop = np.arange(n_pop, dtype=np.float32) / SAMPLE_RATE
+    pop_burst = (0.12 * np.sin(2 * np.pi * 95.0 * t_pop) + 0.08 * np.sin(2 * np.pi * 130.0 * t_pop)).astype(np.float32)
+
+    proc_pop = DePlosiveProcessor()
+    n_frames_pop = n_pop // FRAME_SIZE
+    out_pop = np.concatenate(
+        [
+            proc_pop.process(pop_burst[i * FRAME_SIZE : (i + 1) * FRAME_SIZE], enabled=True, strength=75.0)
+            for i in range(n_frames_pop)
+        ]
+    )
+    in_pop_rms = float(np.sqrt(np.mean(pop_burst[n_pop // 2 : len(out_pop)] ** 2)))
+    out_pop_rms = float(np.sqrt(np.mean(out_pop[n_pop // 2 :] ** 2)))
+    assert out_pop_rms < in_pop_rms * 0.55, f"De-plosive did not attenuate pop: in={in_pop_rms:.4f} out={out_pop_rms:.4f}"
+
+    # 2. Normal speech stays full-bodied
+    voice = _synth_voice(0.8, amp=0.15)
+    proc_voice = DePlosiveProcessor()
+    n_frames_voice = len(voice) // FRAME_SIZE
+    out_voice = np.concatenate(
+        [
+            proc_voice.process(voice[i * FRAME_SIZE : (i + 1) * FRAME_SIZE], enabled=True, strength=75.0)
+            for i in range(n_frames_voice)
+        ]
+    )
+    in_voice_rms = float(np.sqrt(np.mean(voice[len(voice) // 2 : len(out_voice)] ** 2)))
+    out_voice_rms = float(np.sqrt(np.mean(out_voice[len(voice) // 2 :] ** 2)))
+    assert out_voice_rms > in_voice_rms * 0.85, (
+        f"De-plosive thinned normal voice too much: in={in_voice_rms:.4f} out={out_voice_rms:.4f}"
+    )
+
+    # 3. Pipeline integration: 105 Hz plosive burst is strongly reduced when de_plosive=True vs False
+    n_pipe = int(0.5 * SAMPLE_RATE)
+    t_pipe = np.arange(n_pipe, dtype=np.float32) / SAMPLE_RATE
+    burst_105 = (0.14 * np.sin(2 * np.pi * 105.0 * t_pipe)).astype(np.float32)
+
+    cfg_off = _make_bypass_cfg()
+    cfg_off["modules"]["voice_enhancement"] = {
+        "enabled": True,
+        "strength": 75,
+        "warmth": False,
+        "compressor": False,
+        "de_esser": False,
+        "de_plosive": False,
+    }
+    cfg_on = copy.deepcopy(cfg_off)
+    cfg_on["modules"]["voice_enhancement"]["de_plosive"] = True
+
+    out_off = _run_frames(AudioPipeline(cfg_off), burst_105)
+    out_on = _run_frames(AudioPipeline(cfg_on), burst_105)
+    rms_off = float(np.sqrt(np.mean(out_off[n_pipe // 2 :] ** 2)))
+    rms_on = float(np.sqrt(np.mean(out_on[n_pipe // 2 :] ** 2)))
+    assert rms_on < rms_off * 0.60, f"Pipeline de_plosive reduction insufficient: off={rms_off:.4f} on={rms_on:.4f}"

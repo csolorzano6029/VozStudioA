@@ -39,6 +39,7 @@ DEFAULT_MODULES: dict[str, dict[str, Any]] = {
         "warmth": True,
         "compressor": True,
         "de_esser": True,
+        "de_plosive": True,
     },
     "gain_boost": {
         "enabled": True,
@@ -64,7 +65,7 @@ PRESETS: dict[str, dict[str, Any]] = {
             "noise_suppression": {"enabled": True, "strength": 75},
             "echo_cancellation": {"enabled": True, "strength": 55, "ai_tail_gate": True},
             "voice_clarity": {"enabled": True, "strength": 75, "anti_canned": True, "adaptive_ai": True},
-            "voice_enhancement": {"enabled": True, "strength": 60, "warmth": True, "compressor": True, "de_esser": True},
+            "voice_enhancement": {"enabled": True, "strength": 60, "warmth": True, "compressor": True, "de_esser": True, "de_plosive": True},
             "gain_boost": {"enabled": True, "gain_db": 8.0, "auto_gain": True, "target_dbfs": -14.0, "limiter": True},
         },
     },
@@ -81,7 +82,7 @@ PRESETS: dict[str, dict[str, Any]] = {
             "noise_suppression": {"enabled": True, "strength": 90},
             "echo_cancellation": {"enabled": True, "strength": 80, "ai_tail_gate": True},
             "voice_clarity": {"enabled": True, "strength": 65, "anti_canned": True, "adaptive_ai": True},
-            "voice_enhancement": {"enabled": True, "strength": 45, "warmth": False, "compressor": True, "de_esser": True},
+            "voice_enhancement": {"enabled": True, "strength": 45, "warmth": False, "compressor": True, "de_esser": True, "de_plosive": True},
             "gain_boost": {"enabled": True, "gain_db": 6.0, "auto_gain": True, "target_dbfs": -14.0, "limiter": True},
         },
     },
@@ -98,7 +99,7 @@ PRESETS: dict[str, dict[str, Any]] = {
             "noise_suppression": {"enabled": True, "strength": 60},
             "echo_cancellation": {"enabled": True, "strength": 45, "ai_tail_gate": True},
             "voice_clarity": {"enabled": True, "strength": 70, "anti_canned": True, "adaptive_ai": True},
-            "voice_enhancement": {"enabled": True, "strength": 80, "warmth": True, "compressor": True, "de_esser": True},
+            "voice_enhancement": {"enabled": True, "strength": 80, "warmth": True, "compressor": True, "de_esser": True, "de_plosive": True},
             "gain_boost": {"enabled": True, "gain_db": 7.0, "auto_gain": True, "target_dbfs": -13.0, "limiter": True},
         },
     },
@@ -115,7 +116,7 @@ PRESETS: dict[str, dict[str, Any]] = {
             "noise_suppression": {"enabled": True, "strength": 100},
             "echo_cancellation": {"enabled": True, "strength": 90, "ai_tail_gate": True},
             "voice_clarity": {"enabled": True, "strength": 60, "anti_canned": True, "adaptive_ai": True},
-            "voice_enhancement": {"enabled": True, "strength": 50, "warmth": False, "compressor": True, "de_esser": True},
+            "voice_enhancement": {"enabled": True, "strength": 50, "warmth": False, "compressor": True, "de_esser": True, "de_plosive": True},
             "gain_boost": {"enabled": True, "gain_db": 8.0, "auto_gain": True, "target_dbfs": -14.0, "limiter": True},
         },
     },
@@ -132,8 +133,25 @@ PRESETS: dict[str, dict[str, Any]] = {
             "noise_suppression": {"enabled": True, "strength": 40},
             "echo_cancellation": {"enabled": True, "strength": 25, "ai_tail_gate": False},
             "voice_clarity": {"enabled": True, "strength": 35, "anti_canned": True, "adaptive_ai": False},
-            "voice_enhancement": {"enabled": True, "strength": 25, "warmth": True, "compressor": False, "de_esser": False},
+            "voice_enhancement": {"enabled": True, "strength": 25, "warmth": True, "compressor": False, "de_esser": False, "de_plosive": False},
             "gain_boost": {"enabled": True, "gain_db": 4.0, "auto_gain": False, "target_dbfs": -16.0, "limiter": True},
+        },
+    },
+    "original_ganancia": {
+        "id": "original_ganancia",
+        "name": "Original + Ganancia",
+        "icon": "volume-2",
+        "badge": "Limpio",
+        "description": (
+            "Sonido original de tu micrófono sin filtros ni IA. Todos los módulos vienen "
+            "apagados por defecto salvo la ganancia para sonar más fuerte."
+        ),
+        "modules": {
+            "noise_suppression": {"enabled": False, "strength": 75},
+            "echo_cancellation": {"enabled": False, "strength": 55, "ai_tail_gate": True},
+            "voice_clarity": {"enabled": False, "strength": 75, "anti_canned": True, "adaptive_ai": True},
+            "voice_enhancement": {"enabled": False, "strength": 60, "warmth": True, "compressor": True, "de_esser": True, "de_plosive": True},
+            "gain_boost": {"enabled": True, "gain_db": 8.0, "auto_gain": True, "target_dbfs": -14.0, "limiter": True},
         },
     },
     "personalizado": {
@@ -382,6 +400,22 @@ HELP_INFO: dict[str, dict[str, str]] = {
         ),
         "when_off": (
             "Las consonantes sibilantes pasan sin atenuación dinámica."
+        ),
+    },
+    "de_plosive": {
+        "title": "Filtro Anti-Pop (Suavizar 'P' y 'B')",
+        "tech": "HPF 95 Hz (24 dB/oct) + De-Plosive dinámico 60–185 Hz",
+        "what": (
+            "Detecta y atenúa al instante los golpes de aire graves de las letras 'P' y 'B' antes de "
+            "que saturen el compresor o la calidez vocal, sin adelgazar el resto de tu voz."
+        ),
+        "when_on": (
+            "Elimina los 'puffs' y golpes secos al pronunciar 'P' o 'B' cerca del micrófono, manteniendo "
+            "el cuerpo natural en el resto de las palabras."
+        ),
+        "when_off": (
+            "Solo actúa el filtro base de 75 Hz; si hablas muy de frente y cerca del micrófono, las 'P' "
+            "fuertes pueden golpear más."
         ),
     },
     "gain_boost": {

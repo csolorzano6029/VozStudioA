@@ -11,6 +11,7 @@ import numpy as np
 from app.audio.ai_denoiser import AIDenoiser
 from app.audio.ai_vad import AIVad
 from app.audio.dsp_modules import (
+    DePlosiveProcessor,
     EchoDereverbProcessor,
     PreConditioner,
     SmartGainLimiterProcessor,
@@ -34,6 +35,7 @@ class AudioPipeline:
         compute_dev = str(self._cfg.get("compute_device", "auto"))
 
         self.pre_conditioner = PreConditioner()
+        self.de_plosive = DePlosiveProcessor()
         self.ai_denoiser = AIDenoiser(compute_device=compute_dev)  # type: ignore[arg-type]
         self.ai_vad = AIVad()
         self.echo_dereverb = EchoDereverbProcessor()
@@ -82,6 +84,7 @@ class AudioPipeline:
 
     def reset(self) -> None:
         self.pre_conditioner.reset()
+        self.de_plosive.reset()
         self.ai_denoiser.reset()
         self.ai_vad.reset()
         self.echo_dereverb.reset()
@@ -110,8 +113,15 @@ class AudioPipeline:
         in_rms = float(np.sqrt(np.mean(frame * frame) + 1e-12))
         in_peak = float(np.max(np.abs(frame)))
 
-        # 1. Sub-audible rumble & DC removal + clean pre-AI gain staging
+        # 1. Sub-audible rumble & DC removal + Anti-Pop de-plosive + clean pre-AI gain staging
         x = self.pre_conditioner.process(frame)
+        enh_cfg = mods.get("voice_enhancement", {})
+        enh_on = bool(enh_cfg.get("enabled", True)) and master_on
+        x = self.de_plosive.process(
+            x,
+            enabled=enh_on and bool(enh_cfg.get("de_plosive", True)),
+            strength=float(enh_cfg.get("strength", 60)),
+        )
         gain_cfg = mods.get("gain_boost", {})
         gain_on = bool(gain_cfg.get("enabled", True)) and master_on
         gain_db = float(gain_cfg.get("gain_db", 8.0))
@@ -150,10 +160,9 @@ class AudioPipeline:
         )
 
         # 6. Studio Broadcast Voice Enhancement (Warmth, Compressor, De-Esser)
-        enh_cfg = mods.get("voice_enhancement", {})
         x = self.voice_enhancement.process(
             x,
-            enabled=bool(enh_cfg.get("enabled", True)) and master_on,
+            enabled=enh_on,
             strength=float(enh_cfg.get("strength", 60)),
             warmth=bool(enh_cfg.get("warmth", True)),
             compressor=bool(enh_cfg.get("compressor", True)),

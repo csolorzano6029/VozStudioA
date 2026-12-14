@@ -26,6 +26,73 @@ class PreConditioner:
         return out.astype(np.float32, copy=False)
 
 
+class DePlosiveProcessor:
+    """Zero-latency Anti-Pop / De-Plosive processor: 95 Hz 24 dB/oct HPF + dynamic 60-185 Hz burst guard."""
+
+    def __init__(self) -> None:
+        self._hpf_sos = butter(4, 95.0, btype="high", fs=SAMPLE_RATE, output="sos")
+        self._hpf_zi = sosfilt_zi(self._hpf_sos) * 0.0
+        self._low_sos = butter(2, [60.0, 185.0], btype="bandpass", fs=SAMPLE_RATE, output="sos")
+        self._low_zi = sosfilt_zi(self._low_sos) * 0.0
+        self._mid_sos = butter(2, [280.0, 3500.0], btype="bandpass", fs=SAMPLE_RATE, output="sos")
+        self._mid_zi = sosfilt_zi(self._mid_sos) * 0.0
+        self._smooth_en = 0.0
+        self._pop_gain = 1.0
+
+    def reset(self) -> None:
+        self._hpf_zi = sosfilt_zi(self._hpf_sos) * 0.0
+        self._low_zi = sosfilt_zi(self._low_sos) * 0.0
+        self._mid_zi = sosfilt_zi(self._mid_sos) * 0.0
+        self._smooth_en = 0.0
+        self._pop_gain = 1.0
+
+    def process(self, frame: np.ndarray, enabled: bool, strength: float = 60.0) -> np.ndarray:
+        # Always advance HPF state for click-free toggling
+        hpf_out, self._hpf_zi = sosfilt(self._hpf_sos, frame, zi=self._hpf_zi)
+        hpf_out = hpf_out.astype(np.float32, copy=False)
+
+        target_en = 1.0 if enabled else 0.0
+        alpha = 1.0 - np.exp(-FRAME_SIZE / (0.025 * SAMPLE_RATE))
+        new_en = self._smooth_en + alpha * (target_en - self._smooth_en)
+        if abs(new_en - self._smooth_en) > 1e-4:
+            blend = np.linspace(self._smooth_en, new_en, FRAME_SIZE, dtype=np.float32)
+            y = (1.0 - blend) * frame + blend * hpf_out
+        else:
+            y = hpf_out if new_en > 0.5 else frame.copy()
+        self._smooth_en = float(new_en)
+
+        # Always advance low & mid sidechain filters on y
+        low_band, self._low_zi = sosfilt(self._low_sos, y, zi=self._low_zi)
+        mid_band, self._mid_zi = sosfilt(self._mid_sos, y, zi=self._mid_zi)
+        low_band_f32 = low_band.astype(np.float32, copy=False)
+
+        if enabled and self._smooth_en > 0.05:
+            low_rms = float(np.sqrt(np.mean(low_band_f32 * low_band_f32) + 1e-12))
+            mid_rms = float(np.sqrt(np.mean(mid_band * mid_band) + 1e-12))
+            ratio = low_rms / (mid_rms + 1e-6)
+            if low_rms > 0.004 and ratio > 1.45:
+                eff = 0.65 + 0.35 * float(np.clip(strength / 100.0, 0.0, 1.0))
+                min_g = 10.0 ** ((-14.0 * eff) / 20.0)
+                target_g = max(min_g, (1.45 / ratio) ** 1.35)
+            else:
+                target_g = 1.0
+
+            coeff = 0.85 if target_g < self._pop_gain else 0.30
+            new_g = self._pop_gain + coeff * (target_g - self._pop_gain)
+            ramp = np.linspace(self._pop_gain, new_g, FRAME_SIZE, dtype=np.float32)
+            self._pop_gain = float(new_g)
+            y = y - (1.0 - ramp) * low_band_f32
+        elif abs(1.0 - self._pop_gain) > 1e-4:
+            new_g = self._pop_gain + 0.30 * (1.0 - self._pop_gain)
+            ramp = np.linspace(self._pop_gain, new_g, FRAME_SIZE, dtype=np.float32)
+            self._pop_gain = float(new_g)
+            y = y - (1.0 - ramp) * low_band_f32
+        else:
+            self._pop_gain = 1.0
+
+        return y.astype(np.float32, copy=False)
+
+
 class EchoDereverbProcessor:
     """Zero-aliasing 2048-pt FFT decay-only dereverberation + smooth Silero VAD tail gate."""
 

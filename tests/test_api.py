@@ -29,6 +29,7 @@ def test_help_catalog_completeness() -> None:
         "warmth",
         "compressor",
         "de_esser",
+        "de_plosive",
         "gain_boost",
         "auto_gain",
         "limiter",
@@ -56,7 +57,7 @@ def test_api_state_presets_and_config_persistence(tmp_path: Path, monkeypatch) -
         res = client.get("/api/state")
         assert res.status_code == 200
         data = res.json()
-        assert len(data["presets"]) == len(PRESETS) == 6
+        assert len(data["presets"]) == len(PRESETS) == 7
         assert data["devices"]["vb_cable_installed"] is True
 
         # Switch preset
@@ -176,3 +177,22 @@ def test_ab_record_returns_409_when_stream_inactive(tmp_path: Path, monkeypatch)
         client = TestClient(app)
         res = client.post("/api/test-audio/record")
         assert res.status_code == 409
+
+
+def test_original_ganancia_preset_defaults(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VOZSTUDIO_CONFIG_PATH", str(tmp_path / "config.json"))
+    with patch("app.server.is_startup_enabled", return_value=False), patch(
+        "app.server.get_startup_command", return_value=None
+    ):
+        app = create_app(start_audio=False)
+        client = TestClient(app)
+        res = client.post("/api/preset/original_ganancia")
+        assert res.status_code == 200
+        cfg = res.json()["config"]
+        assert cfg["active_preset"] == "original_ganancia"
+        mods = cfg["modules"]
+        assert mods["noise_suppression"]["enabled"] is False
+        assert mods["echo_cancellation"]["enabled"] is False
+        assert mods["voice_clarity"]["enabled"] is False
+        assert mods["voice_enhancement"]["enabled"] is False
+        assert mods["gain_boost"]["enabled"] is True

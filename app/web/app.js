@@ -199,6 +199,7 @@
     $("mod-enh-warmth").checked = Boolean(m.voice_enhancement.warmth);
     $("mod-enh-compressor").checked = Boolean(m.voice_enhancement.compressor);
     $("mod-enh-deesser").checked = Boolean(m.voice_enhancement.de_esser);
+    $("mod-enh-deplosive").checked = Boolean(m.voice_enhancement.de_plosive);
     setCardEnabledState("card-voice_enhancement", m.voice_enhancement.enabled);
 
     // 5. Gain
@@ -543,6 +544,9 @@
     });
     $("mod-enh-deesser").addEventListener("change", (e) => {
       patchConfig({ modules: { voice_enhancement: { de_esser: e.target.checked } } }, true);
+    });
+    $("mod-enh-deplosive").addEventListener("change", (e) => {
+      patchConfig({ modules: { voice_enhancement: { de_plosive: e.target.checked } } }, true);
     });
 
     // Module 5: Gain
