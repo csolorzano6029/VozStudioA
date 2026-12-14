@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import io
 import time
+import wave
 
 import numpy as np
 from scipy.signal import butter, sosfilt
@@ -200,3 +202,186 @@ def test_midstream_toggling_and_realtime_performance() -> None:
         _ = pipe.process_frame(frame)
     avg_ms = (time.perf_counter() - t0) / 200.0 * 1000.0
     assert avg_ms < 8.0, f"Pipeline too slow for real-time: {avg_ms:.2f} ms/frame"
+
+
+def _feed_ab_frames(engine, signal: np.ndarray) -> dict:
+    n_frames = len(signal) // FRAME_SIZE
+    for i in range(n_frames):
+        raw_chunk = signal[i * FRAME_SIZE : (i + 1) * FRAME_SIZE]
+        proc_chunk = engine.pipeline.process_frame(raw_chunk)
+        engine._record_ab_if_active(raw_chunk, engine.pipeline.last_raw_aligned, proc_chunk)
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        st = engine.get_ab_status()
+        if st["ready"]:
+            return st
+        time.sleep(0.02)
+    return engine.get_ab_status()
+
+
+def _decode_wav_samples(wav_bytes: bytes) -> np.ndarray:
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+
+
+def test_ab_recording_enhances_even_when_master_bypass_active() -> None:
+    from app.audio.engine import AudioEngine
+
+    cfg = default_config()
+    cfg["processing_enabled"] = False
+    cfg["modules"]["gain_boost"]["enabled"] = True
+    cfg["modules"]["gain_boost"]["gain_db"] = 8.0
+    cfg["modules"]["gain_boost"]["auto_gain"] = True
+    engine = AudioEngine(cfg)
+
+    quiet_speech = _synth_voice(1.1, amp=0.03)
+    engine.start_ab_recording(duration_sec=1.0)
+    status = _feed_ab_frames(engine, quiet_speech)
+
+    assert status["ready"] is True
+    assert status["bypass_active_during_test"] is True
+    assert status["raw_rms_db"] is not None
+    assert status["proc_rms_db"] is not None
+    assert status["proc_rms_db"] > status["raw_rms_db"] + 6.0
+
+    raw_pcm = _decode_wav_samples(engine.get_ab_wav("raw"))
+    proc_pcm = _decode_wav_samples(engine.get_ab_wav("processed"))
+    assert len(raw_pcm) == len(proc_pcm) == SAMPLE_RATE
+    assert not np.array_equal(raw_pcm, proc_pcm)
+
+
+def test_ab_recording_normal_mode_aligned_and_enhanced() -> None:
+    from app.audio.engine import AudioEngine
+
+    cfg = default_config()
+    cfg["processing_enabled"] = True
+    cfg["modules"]["gain_boost"]["enabled"] = True
+    cfg["modules"]["gain_boost"]["gain_db"] = 8.0
+    cfg["modules"]["gain_boost"]["auto_gain"] = True
+    engine = AudioEngine(cfg)
+
+    quiet_speech = _synth_voice(1.1, amp=0.03)
+    engine.start_ab_recording(duration_sec=1.0)
+    status = _feed_ab_frames(engine, quiet_speech)
+
+    assert status["ready"] is True
+    assert status["bypass_active_during_test"] is False
+    assert status["raw_rms_db"] is not None
+    assert status["proc_rms_db"] is not None
+    assert status["proc_rms_db"] > status["raw_rms_db"] + 6.0
+
+    raw_pcm = _decode_wav_samples(engine.get_ab_wav("raw"))
+    proc_pcm = _decode_wav_samples(engine.get_ab_wav("processed"))
+    assert len(raw_pcm) == len(proc_pcm) == SAMPLE_RATE
+    assert not np.array_equal(raw_pcm, proc_pcm)
+
+
+def _run_enhancer_frames(
+    proc,
+    signal: np.ndarray,
+    *,
+    enabled: bool = True,
+    strength: float = 100.0,
+    warmth: bool = False,
+    compressor: bool = False,
+    de_esser: bool = False,
+) -> np.ndarray:
+    n_frames = len(signal) // FRAME_SIZE
+    out = []
+    for i in range(n_frames):
+        chunk = signal[i * FRAME_SIZE : (i + 1) * FRAME_SIZE]
+        out.append(
+            proc.process(
+                chunk,
+                enabled=enabled,
+                strength=strength,
+                warmth=warmth,
+                compressor=compressor,
+                de_esser=de_esser,
+            )
+        )
+    return np.concatenate(out)
+
+
+def test_voice_enhancement_warmth_adds_subtle_harmonics_without_dc() -> None:
+    from app.audio.dsp_modules import VoiceEnhancementProcessor
+
+    proc = VoiceEnhancementProcessor()
+    n = SAMPLE_RATE
+    t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
+    sine_300 = (0.15 * np.sin(2 * np.pi * 300.0 * t)).astype(np.float32)
+
+    out = _run_enhancer_frames(proc, sine_300, warmth=True)
+    tail = out[n // 2 :]
+    assert abs(float(np.mean(tail))) < 1e-3
+
+    win = np.hanning(len(tail)).astype(np.float32)
+    spec = np.abs(np.fft.rfft(tail * win))
+    freqs = np.fft.rfftfreq(len(tail), 1.0 / SAMPLE_RATE)
+
+    def band_peak(f0: float) -> float:
+        mask = (freqs >= f0 - 15.0) & (freqs <= f0 + 15.0)
+        return float(np.max(spec[mask]))
+
+    f1 = band_peak(300.0)
+    f2 = band_peak(600.0)
+    f3 = band_peak(900.0)
+    harm_ratio = (f2 + f3) / (f1 + 1e-9)
+    assert 0.003 < harm_ratio < 0.10, f"Unexpected harmonic ratio: {harm_ratio:.5f}"
+
+
+def test_voice_enhancement_dual_compressor_tames_peaks_and_levels() -> None:
+    from app.audio.dsp_modules import VoiceEnhancementProcessor
+
+    proc = VoiceEnhancementProcessor()
+    quiet = _synth_voice(0.5, amp=0.05)
+    loud = _synth_voice(0.5, amp=0.55)
+    full = np.concatenate([quiet, loud])
+
+    out = _run_enhancer_frames(proc, full, compressor=True)
+    assert np.all(np.isfinite(out))
+    assert float(np.max(np.abs(out))) <= 1.0
+
+    # Measure steady-state halves of quiet and loud segments
+    q_s0, q_s1 = int(0.15 * SAMPLE_RATE), int(0.45 * SAMPLE_RATE)
+    l_s0, l_s1 = int(0.65 * SAMPLE_RATE), int(0.95 * SAMPLE_RATE)
+
+    in_q_rms = float(np.sqrt(np.mean(full[q_s0:q_s1] ** 2)))
+    in_l_rms = float(np.sqrt(np.mean(full[l_s0:l_s1] ** 2)))
+    out_q_rms = float(np.sqrt(np.mean(out[q_s0:q_s1] ** 2)))
+    out_l_rms = float(np.sqrt(np.mean(out[l_s0:l_s1] ** 2)))
+
+    in_ratio = in_l_rms / (in_q_rms + 1e-9)
+    out_ratio = out_l_rms / (out_q_rms + 1e-9)
+    assert out_ratio < in_ratio * 0.80, f"Compression ratio insufficient: in={in_ratio:.2f} out={out_ratio:.2f}"
+
+
+def test_voice_enhancement_deesser_attenuates_sibilance_even_at_quiet_levels() -> None:
+    from app.audio.dsp_modules import VoiceEnhancementProcessor
+
+    n = int(0.6 * SAMPLE_RATE)
+    t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
+    sibilant = (0.025 * np.sin(2 * np.pi * 7000.0 * t) + 0.015 * np.sin(2 * np.pi * 300.0 * t)).astype(np.float32)
+
+    proc_sib = VoiceEnhancementProcessor()
+    out_sib = _run_enhancer_frames(proc_sib, sibilant, de_esser=True)
+
+    tail_in = sibilant[n // 2 : len(out_sib)]
+    tail_out = out_sib[n // 2 :]
+    freqs = np.fft.rfftfreq(len(tail_out), 1.0 / SAMPLE_RATE)
+    spec_in = np.abs(np.fft.rfft(tail_in))
+    spec_out = np.abs(np.fft.rfft(tail_out))
+    sib_mask = (freqs >= 6500.0) & (freqs <= 7500.0)
+
+    in_sib_energy = float(np.sqrt(np.mean(spec_in[sib_mask] ** 2)))
+    out_sib_energy = float(np.sqrt(np.mean(spec_out[sib_mask] ** 2)))
+    assert out_sib_energy < in_sib_energy * 0.80, (
+        f"De-esser failed on quiet sibilance: in={in_sib_energy:.2f}, out={out_sib_energy:.2f}"
+    )
+
+    clean_vowel = (0.06 * np.sin(2 * np.pi * 300.0 * t) + 0.04 * np.sin(2 * np.pi * 1000.0 * t)).astype(np.float32)
+    proc_clean = VoiceEnhancementProcessor()
+    out_clean = _run_enhancer_frames(proc_clean, clean_vowel, de_esser=True)
+    in_rms = float(np.sqrt(np.mean(clean_vowel[n // 2 : len(out_clean)] ** 2)))
+    out_rms = float(np.sqrt(np.mean(out_clean[n // 2 :] ** 2)))
+    assert out_rms > in_rms * 0.95

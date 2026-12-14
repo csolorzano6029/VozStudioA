@@ -342,7 +342,7 @@ HELP_INFO: dict[str, dict[str, str]] = {
     },
     "warmth": {
         "title": "Calidez Vocal (Cuerpo y Presencia)",
-        "tech": "Low-Shelf 145 Hz + Saturación armónica suave",
+        "tech": "Low-Shelf 150 Hz + Saturación valvular (2.º/3.er armónico)",
         "what": (
             "Refuerza suavemente los graves fundamentales de la voz humana y añade micro-armónicos "
             "cálidos de consola analógica."
@@ -357,10 +357,10 @@ HELP_INFO: dict[str, dict[str, str]] = {
     },
     "compressor": {
         "title": "Compresor de Estudio",
-        "tech": "Compresor dinámico transparente (Ratio 3.2:1)",
+        "tech": "Doble Compresor en Serie (Picos 4:1 + Nivelador 2.2:1)",
         "what": (
-            "Reduce suavemente los picos cuando hablas fuerte y eleva las partes más bajas para que "
-            "tu nivel vocal sea parejo y profesional."
+            "Combina dos compresores en serie: uno rápido que controla los picos repentinos y otro "
+            "suave que nivela el volumen general para lograr una voz firme y constante."
         ),
         "when_on": (
             "Tus interlocutores te escucharán siempre al mismo nivel cómodo aunque gires la cabeza o "
@@ -372,7 +372,7 @@ HELP_INFO: dict[str, dict[str, str]] = {
     },
     "de_esser": {
         "title": "De-Esser (Suavizar 'S' y Sibilancias)",
-        "tech": "Control dinámico selectivo 5.8–8.8 kHz",
+        "tech": "Control dinámico selectivo 5.5–9.5 kHz",
         "what": (
             "Detecta y atenúa únicamente los picos agudos de las letras 'S', 'CH' y 'T' sin apagar el "
             "resto del brillo de la voz."

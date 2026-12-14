@@ -153,6 +153,11 @@ def create_app(controller: AppController | None = None, start_audio: bool = True
 
     @app.post("/api/test-audio/record")
     async def start_ab_test() -> dict[str, Any]:
+        if not ctrl.engine.stream_active:
+            raise HTTPException(
+                status_code=409,
+                detail="El flujo de audio está detenido. Selecciona un micrófono válido primero.",
+            )
         return ctrl.engine.start_ab_recording(duration_sec=5.0)
 
     @app.get("/api/test-audio/status")

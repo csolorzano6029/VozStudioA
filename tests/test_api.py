@@ -165,3 +165,14 @@ def test_brand_icons_generated_and_served(tmp_path: Path, monkeypatch) -> None:
         res = client.get("/static/icon.png")
         assert res.status_code == 200
         assert res.headers["content-type"].startswith("image/png")
+
+
+def test_ab_record_returns_409_when_stream_inactive(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VOZSTUDIO_CONFIG_PATH", str(tmp_path / "config.json"))
+    with patch("app.server.is_startup_enabled", return_value=False), patch(
+        "app.server.get_startup_command", return_value=None
+    ):
+        app = create_app(start_audio=False)
+        client = TestClient(app)
+        res = client.post("/api/test-audio/record")
+        assert res.status_code == 409

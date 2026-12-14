@@ -141,17 +141,21 @@
               </div>
               <button class="btn-primary" id="btn-record-ab" type="button">Grabar prueba 5s</button>
             </div>
+            <div class="ab-bypass-notice hidden" id="ab-bypass-notice">
+              <span>Modo Bypass activo: tu micrófono en vivo está sin mejoras. La prueba simulará la mejora IA.</span>
+              <button class="btn-subtle btn-xs" id="btn-ab-enable-master" type="button">Activar ahora</button>
+            </div>
             <div class="ab-progress hidden" id="ab-progress-wrap">
               <div class="ab-progress-bar" id="ab-progress-bar"></div>
               <span id="ab-progress-text">Habla ahora... 0%</span>
             </div>
             <div class="ab-players hidden" id="ab-players">
               <div class="ab-player-item">
-                <span>Original (Micrófono Crudo)</span>
+                <span id="ab-raw-label">Original (Micrófono Crudo)</span>
                 <audio id="audio-raw" controls preload="none"></audio>
               </div>
               <div class="ab-player-item">
-                <span>Mejorada (VozStudio AI)</span>
+                <span id="ab-proc-label">Mejorada (VozStudio AI)</span>
                 <audio id="audio-proc" controls preload="none"></audio>
               </div>
             </div>
@@ -315,7 +319,7 @@
                 <h3>Mejorar la Voz (Estudio Broadcast)</h3>
                 <button class="help-btn" type="button" data-help="voice_enhancement" aria-label="Ayuda Mejorar la Voz">?</button>
               </div>
-              <span class="module-sub">Calidez + Compresor + De-Esser</span>
+              <span class="module-sub">Calidez Valvular + Doble Compresor + De-Esser</span>
             </div>
             <label class="switch">
               <input type="checkbox" id="mod-enh-enabled" />

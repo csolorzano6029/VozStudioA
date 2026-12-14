@@ -1,6 +1,7 @@
 """Real-time Windows audio streaming engine, live monitor, and 5s A/B recorder."""
 from __future__ import annotations
 
+import copy
 import io
 import queue
 import threading
@@ -34,6 +35,11 @@ def _encode_wav_int16(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> by
     return buf.getvalue()
 
 
+def _rms_dbfs(samples: np.ndarray) -> float:
+    rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2) + 1e-12))
+    return round(float(max(-90.0, min(0.0, 20.0 * np.log10(max(rms, 1e-5))))), 1)
+
+
 class AudioEngine:
     """Manages full-duplex audio routing from physical mic to virtual output cable."""
 
@@ -65,12 +71,18 @@ class AudioEngine:
         # 5-second simultaneous A/B recording buffers
         self._ab_lock = threading.Lock()
         self._ab_recording = False
+        self._ab_processing = False
+        self._ab_bypass_detected = False
+        self._ab_gen = 0
         self._ab_target_samples = SAMPLE_RATE * 5
         self._ab_collected = 0
         self._ab_raw_chunks: list[np.ndarray] = []
+        self._ab_raw_aligned_chunks: list[np.ndarray] = []
         self._ab_proc_chunks: list[np.ndarray] = []
         self._ab_raw_wav: bytes | None = None
         self._ab_proc_wav: bytes | None = None
+        self._ab_raw_rms_db: float | None = None
+        self._ab_proc_rms_db: float | None = None
 
         self.refresh_devices()
 
@@ -194,6 +206,12 @@ class AudioEngine:
                     pass
                 self._stream = None
             self.stream_active = False
+            with self._ab_lock:
+                if self._ab_recording:
+                    self._ab_recording = False
+                    self._ab_raw_chunks.clear()
+                    self._ab_raw_aligned_chunks.clear()
+                    self._ab_proc_chunks.clear()
 
     def restart(self) -> bool:
         return self.start()
@@ -271,7 +289,7 @@ class AudioEngine:
             if mono_48k.shape[0] == FRAME_SIZE and self._in_buf.size == 0 and self._out_resampler is None:
                 raw_48k = mono_48k
                 proc_48k = self.pipeline.process_frame(raw_48k)
-                self._record_ab_if_active(raw_48k, proc_48k)
+                self._record_ab_if_active(raw_48k, self.pipeline.last_raw_aligned, proc_48k)
                 self._push_monitor(proc_48k)
                 for ch in range(outdata.shape[1]):
                     outdata[:, ch] = proc_48k
@@ -284,7 +302,7 @@ class AudioEngine:
                 raw_chunk = self._in_buf[:FRAME_SIZE]
                 self._in_buf = self._in_buf[FRAME_SIZE:]
                 proc_chunk = self.pipeline.process_frame(raw_chunk)
-                self._record_ab_if_active(raw_chunk, proc_chunk)
+                self._record_ab_if_active(raw_chunk, self.pipeline.last_raw_aligned, proc_chunk)
                 self._push_monitor(proc_chunk)
                 processed_chunks.append(proc_chunk)
 
@@ -313,47 +331,135 @@ class AudioEngine:
         except queue.Full:
             pass
 
-    def _record_ab_if_active(self, raw_48k: np.ndarray, proc_48k: np.ndarray) -> None:
+    def _record_ab_if_active(
+        self,
+        raw_48k: np.ndarray,
+        raw_aligned_48k: np.ndarray,
+        proc_48k: np.ndarray,
+    ) -> None:
         if not self._ab_recording:
             return
+        finalize_args: tuple[Any, ...] | None = None
         with self._ab_lock:
             if not self._ab_recording:
                 return
+            if not bool(self._cfg.get("processing_enabled", True)):
+                self._ab_bypass_detected = True
             self._ab_raw_chunks.append(raw_48k.copy())
+            self._ab_raw_aligned_chunks.append(raw_aligned_48k.copy())
             self._ab_proc_chunks.append(proc_48k.copy())
             self._ab_collected += raw_48k.shape[0]
             if self._ab_collected >= self._ab_target_samples:
-                raw_all = np.concatenate(self._ab_raw_chunks)[: self._ab_target_samples]
-                proc_all = np.concatenate(self._ab_proc_chunks)[: self._ab_target_samples]
-                self._ab_raw_wav = _encode_wav_int16(raw_all, SAMPLE_RATE)
-                self._ab_proc_wav = _encode_wav_int16(proc_all, SAMPLE_RATE)
-                self._ab_raw_chunks.clear()
-                self._ab_proc_chunks.clear()
                 self._ab_recording = False
+                self._ab_processing = True
+                finalize_args = (
+                    self._ab_gen,
+                    list(self._ab_raw_chunks),
+                    list(self._ab_raw_aligned_chunks),
+                    list(self._ab_proc_chunks),
+                    self._ab_target_samples,
+                    self._ab_bypass_detected,
+                    copy.deepcopy(self._cfg),
+                )
+                self._ab_raw_chunks.clear()
+                self._ab_raw_aligned_chunks.clear()
+                self._ab_proc_chunks.clear()
+        if finalize_args is not None:
+            threading.Thread(
+                target=self._finalize_ab_recording,
+                args=finalize_args,
+                daemon=True,
+            ).start()
+
+    def _finalize_ab_recording(
+        self,
+        gen: int,
+        raw_chunks: list[np.ndarray],
+        raw_aligned_chunks: list[np.ndarray],
+        proc_chunks: list[np.ndarray],
+        target_samples: int,
+        bypass_detected: bool,
+        cfg_snapshot: dict[str, Any],
+    ) -> None:
+        try:
+            if not bypass_detected:
+                raw_all = np.concatenate(raw_aligned_chunks)[:target_samples]
+                proc_all = np.concatenate(proc_chunks)[:target_samples]
+            else:
+                raw_all = np.concatenate(raw_chunks)[:target_samples]
+                sim_cfg = copy.deepcopy(cfg_snapshot)
+                sim_cfg["processing_enabled"] = True
+                sim_pipe = AudioPipeline(sim_cfg)
+                delay_samples = 4 * FRAME_SIZE
+                total_len = raw_all.shape[0] + delay_samples
+                rem = total_len % FRAME_SIZE
+                pad_len = delay_samples + ((FRAME_SIZE - rem) if rem else 0)
+                padded = np.concatenate([raw_all, np.zeros(pad_len, dtype=np.float32)])
+                sim_frames = [
+                    sim_pipe.process_frame(padded[i : i + FRAME_SIZE])
+                    for i in range(0, padded.shape[0], FRAME_SIZE)
+                ]
+                sim_out = np.concatenate(sim_frames) if sim_frames else np.zeros(0, dtype=np.float32)
+                proc_all = sim_out[delay_samples : delay_samples + raw_all.shape[0]]
+
+            raw_rms_db = _rms_dbfs(raw_all)
+            proc_rms_db = _rms_dbfs(proc_all)
+            raw_wav = _encode_wav_int16(raw_all, SAMPLE_RATE)
+            proc_wav = _encode_wav_int16(proc_all, SAMPLE_RATE)
+
+            with self._ab_lock:
+                if self._ab_gen == gen:
+                    self._ab_raw_wav = raw_wav
+                    self._ab_proc_wav = proc_wav
+                    self._ab_raw_rms_db = raw_rms_db
+                    self._ab_proc_rms_db = proc_rms_db
+                    self._ab_processing = False
+        except Exception:
+            pass
+        finally:
+            with self._ab_lock:
+                if self._ab_gen == gen and self._ab_processing:
+                    self._ab_processing = False
 
     def start_ab_recording(self, duration_sec: float = 5.0) -> dict[str, Any]:
         with self._ab_lock:
+            self._ab_gen += 1
             self._ab_target_samples = int(max(1.0, min(10.0, duration_sec)) * SAMPLE_RATE)
             self._ab_collected = 0
             self._ab_raw_chunks.clear()
+            self._ab_raw_aligned_chunks.clear()
             self._ab_proc_chunks.clear()
             self._ab_raw_wav = None
             self._ab_proc_wav = None
+            self._ab_raw_rms_db = None
+            self._ab_proc_rms_db = None
+            self._ab_bypass_detected = not bool(self._cfg.get("processing_enabled", True))
+            self._ab_processing = False
             self._ab_recording = True
         return self.get_ab_status()
 
     def get_ab_status(self) -> dict[str, Any]:
         with self._ab_lock:
-            progress = (
-                min(1.0, self._ab_collected / max(1, self._ab_target_samples))
-                if self._ab_recording
-                else (1.0 if self._ab_raw_wav is not None else 0.0)
-            )
+            if self._ab_recording:
+                progress = min(1.0, self._ab_collected / max(1, self._ab_target_samples))
+            elif self._ab_processing or self._ab_raw_wav is not None:
+                progress = 1.0
+            else:
+                progress = 0.0
             return {
                 "recording": self._ab_recording,
-                "ready": (self._ab_raw_wav is not None and self._ab_proc_wav is not None),
+                "processing": self._ab_processing,
+                "ready": (
+                    not self._ab_recording
+                    and not self._ab_processing
+                    and self._ab_raw_wav is not None
+                    and self._ab_proc_wav is not None
+                ),
                 "progress": round(progress, 3),
                 "duration_sec": round(self._ab_target_samples / SAMPLE_RATE, 1),
+                "bypass_active_during_test": self._ab_bypass_detected,
+                "raw_rms_db": self._ab_raw_rms_db,
+                "proc_rms_db": self._ab_proc_rms_db,
             }
 
     def get_ab_wav(self, kind: str) -> bytes | None:

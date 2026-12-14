@@ -45,6 +45,7 @@ class AudioPipeline:
         self._bypass_delay: deque[np.ndarray] = deque(
             [np.zeros(FRAME_SIZE, dtype=np.float32) for _ in range(4)], maxlen=4
         )
+        self.last_raw_aligned: np.ndarray = np.zeros(FRAME_SIZE, dtype=np.float32)
         self._prev_master_blend = 1.0 if self._cfg.get("processing_enabled", True) else 0.0
 
         # Precompute 24 log-spaced frequency bin edges for the live spectrum visualizer (80 Hz - 16 kHz)
@@ -89,6 +90,7 @@ class AudioPipeline:
         self.gain_limiter.reset()
         for arr in self._bypass_delay:
             arr.fill(0.0)
+        self.last_raw_aligned.fill(0.0)
 
     def process_frame(self, raw_frame: np.ndarray) -> np.ndarray:
         """Process exactly 512 float32 samples at 48 kHz and update telemetry."""
@@ -102,6 +104,7 @@ class AudioPipeline:
             raise ValueError(f"Expected {FRAME_SIZE} samples, got {frame.shape[0]}")
 
         raw_aligned = self._bypass_delay[0].copy()
+        self.last_raw_aligned = raw_aligned
         self._bypass_delay.append(frame.copy())
 
         in_rms = float(np.sqrt(np.mean(frame * frame) + 1e-12))

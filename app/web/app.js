@@ -59,6 +59,10 @@
       ? "Procesamiento Activo"
       : "Modo Bypass (Original)";
     $("bypass-indicator").style.color = masterOn ? "var(--emerald)" : "var(--amber)";
+    const abNotice = $("ab-bypass-notice");
+    if (abNotice) {
+      abNotice.classList.toggle("hidden", masterOn);
+    }
 
     const stOn = Boolean(state.startup?.enabled);
     $("header-startup-dot").classList.toggle("on", stOn);
@@ -365,35 +369,71 @@
   // A/B 5-Second Test Recorder
   async function startAbTest() {
     const btn = $("btn-record-ab");
+    const audioRaw = $("audio-raw");
+    const audioProc = $("audio-proc");
+    try {
+      audioRaw.pause();
+      audioProc.pause();
+    } catch (_) {}
+
     btn.disabled = true;
     $("ab-players").classList.add("hidden");
     $("ab-progress-wrap").classList.remove("hidden");
     $("ab-progress-bar").style.width = "0%";
     $("ab-progress-text").textContent = "Habla ahora... 0%";
+    $("ab-raw-label").textContent = "Original (Micrófono Crudo)";
+    $("ab-proc-label").textContent = "Mejorada (VozStudio AI)";
 
-    await apiJson("/api/test-audio/record", "POST");
+    try {
+      await apiJson("/api/test-audio/record", "POST");
+    } catch (err) {
+      $("ab-progress-text").textContent = "No se pudo iniciar la grabación (verifica el micrófono).";
+      btn.disabled = false;
+      return;
+    }
 
     clearInterval(abPollTimer);
     abPollTimer = setInterval(async () => {
       try {
         const st = await apiJson("/api/test-audio/status");
         const pct = Math.round((st.progress || 0) * 100);
-        $("ab-progress-bar").style.width = `${pct}%`;
-        $("ab-progress-text").textContent = st.recording
-          ? `Habla con normalidad... ${pct}%`
-          : "¡Listo! Escucha la comparación:";
 
-        if (!st.recording && st.ready) {
+        if (st.recording) {
+          $("ab-progress-bar").style.width = `${pct}%`;
+          $("ab-progress-text").textContent = `Habla con normalidad... ${pct}%`;
+        } else if (st.processing) {
+          $("ab-progress-bar").style.width = "100%";
+          $("ab-progress-text").textContent = "Procesando mejora IA...";
+        } else if (st.ready) {
           clearInterval(abPollTimer);
           btn.disabled = false;
+          $("ab-progress-bar").style.width = "100%";
+          $("ab-progress-text").textContent = st.bypass_active_during_test
+            ? "¡Listo! (Mejorada simulada — activa el botón maestro para usarla en vivo)"
+            : "¡Listo! Escucha la comparación:";
+
+          if (st.raw_rms_db !== null && st.raw_rms_db !== undefined) {
+            $("ab-raw-label").textContent = `Original (Micrófono Crudo · ${Number(st.raw_rms_db).toFixed(1)} dB)`;
+          }
+          if (st.proc_rms_db !== null && st.proc_rms_db !== undefined) {
+            $("ab-proc-label").textContent = `Mejorada (VozStudio AI · ${Number(st.proc_rms_db).toFixed(1)} dB)`;
+          }
+
           const ts = Date.now();
-          $("audio-raw").src = `/api/test-audio/raw?t=${ts}`;
-          $("audio-proc").src = `/api/test-audio/processed?t=${ts}`;
+          audioRaw.src = `/api/test-audio/raw?t=${ts}`;
+          audioProc.src = `/api/test-audio/processed?t=${ts}`;
+          audioRaw.load();
+          audioProc.load();
           $("ab-players").classList.remove("hidden");
+        } else {
+          clearInterval(abPollTimer);
+          btn.disabled = false;
+          $("ab-progress-text").textContent = "No se pudo completar la grabación.";
         }
       } catch (_) {
         clearInterval(abPollTimer);
         btn.disabled = false;
+        $("ab-progress-text").textContent = "Error al consultar el estado de la prueba.";
       }
     }, 150);
   }
@@ -431,6 +471,12 @@
 
     // A/B test
     $("btn-record-ab").addEventListener("click", startAbTest);
+    const abEnableBtn = $("btn-ab-enable-master");
+    if (abEnableBtn) {
+      abEnableBtn.addEventListener("click", () => {
+        patchConfig({ processing_enabled: true }, true);
+      });
+    }
 
     // Save custom preset
     $("btn-save-custom").addEventListener("click", async () => {

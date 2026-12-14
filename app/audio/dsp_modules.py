@@ -208,17 +208,30 @@ class VoiceClarityProcessor:
 
 
 class VoiceEnhancementProcessor:
-    """Clean broadcast studio series chain: warmth, transparent compressor, and subtle de-esser."""
+    """Broadcast studio chain: tube harmonic warmth, dual-stage serial compressor, and dynamic de-esser."""
 
     def __init__(self) -> None:
         self._warmth_filter = LowShelfFilter(cutoff_frequency_hz=150.0, gain_db=0.0, q=0.7)
-        self._compressor = Compressor(
-            threshold_db=-22.0,
+        self._warm_band_sos = butter(2, [100.0, 4200.0], btype="bandpass", fs=SAMPLE_RATE, output="sos")
+        self._warm_band_zi = sosfilt_zi(self._warm_band_sos) * 0.0
+        self._warm_dc_sos = butter(2, 90.0, btype="high", fs=SAMPLE_RATE, output="sos")
+        self._warm_dc_zi = sosfilt_zi(self._warm_dc_sos) * 0.0
+
+        # Dual-stage serial compression: fast 1176-style peak catcher + smooth LA-2A-style leveler
+        self._peak_comp = Compressor(
+            threshold_db=-14.0,
             ratio=1.0,
-            attack_ms=12.0,
-            release_ms=120.0,
+            attack_ms=3.0,
+            release_ms=60.0,
         )
-        self._sibilant_sos = butter(2, [6000.0, 9000.0], btype="bandpass", fs=SAMPLE_RATE, output="sos")
+        self._level_comp = Compressor(
+            threshold_db=-24.0,
+            ratio=1.0,
+            attack_ms=22.0,
+            release_ms=180.0,
+        )
+
+        self._sibilant_sos = butter(2, [5500.0, 9500.0], btype="bandpass", fs=SAMPLE_RATE, output="sos")
         self._sibilant_zi = sosfilt_zi(self._sibilant_sos) * 0.0
         self._deess_gain = 1.0
         self._smooth_scale = 0.0
@@ -227,7 +240,10 @@ class VoiceEnhancementProcessor:
 
     def reset(self) -> None:
         self._warmth_filter.reset()
-        self._compressor.reset()
+        self._warm_band_zi = sosfilt_zi(self._warm_band_sos) * 0.0
+        self._warm_dc_zi = sosfilt_zi(self._warm_dc_sos) * 0.0
+        self._peak_comp.reset()
+        self._level_comp.reset()
         self._sibilant_zi = sosfilt_zi(self._sibilant_sos) * 0.0
         self._deess_gain = 1.0
         self._smooth_scale = 0.0
@@ -249,30 +265,58 @@ class VoiceEnhancementProcessor:
         self._smooth_warmth += alpha * ((target_scale if warmth else 0.0) - self._smooth_warmth)
         self._smooth_comp += alpha * ((target_scale if compressor else 0.0) - self._smooth_comp)
 
-        self._warmth_filter.gain_db = 2.5 * self._smooth_warmth
-        self._compressor.ratio = 1.0 + 1.8 * self._smooth_comp
-
+        # 1. Analog tube harmonic warmth (Low-Shelf + band-limited parallel asymmetric tanh saturation)
+        self._warmth_filter.gain_db = 2.2 * self._smooth_warmth
         x = frame.reshape(1, -1)
         x = self._warmth_filter.process(x, SAMPLE_RATE, reset=False)
-        x = self._compressor.process(x, SAMPLE_RATE, reset=False)
-        y = x.reshape(-1).astype(np.float32, copy=False)
+        y_warm = x.reshape(-1).astype(np.float32, copy=False)
 
-        # Proportional clean makeup gain (+1.5 dB at 100% compressor)
+        warm_band, self._warm_band_zi = sosfilt(self._warm_band_sos, y_warm, zi=self._warm_band_zi)
+        warm_band = warm_band.astype(np.float32, copy=False)
+        if self._smooth_warmth > 1e-4:
+            drive = 1.0 + 2.2 * self._smooth_warmth
+            bias = 0.14 * self._smooth_warmth
+            tb = float(np.tanh(bias))
+            slope = drive * (1.0 - tb * tb)
+            sat_norm = (np.tanh(drive * warm_band + bias) - tb) / slope
+            harm_delta = (sat_norm - warm_band).astype(np.float32, copy=False)
+            harm_clean, self._warm_dc_zi = sosfilt(self._warm_dc_sos, harm_delta, zi=self._warm_dc_zi)
+            y_warm = y_warm + (0.55 * self._smooth_warmth) * harm_clean.astype(np.float32, copy=False)
+        else:
+            _, self._warm_dc_zi = sosfilt(
+                self._warm_dc_sos, np.zeros(FRAME_SIZE, dtype=np.float32), zi=self._warm_dc_zi
+            )
+
+        # 2. Dual-stage serial compression (fast peak catcher -> smooth optical leveler)
+        self._peak_comp.ratio = 1.0 + 3.0 * self._smooth_comp
+        self._level_comp.ratio = 1.0 + 1.2 * self._smooth_comp
+        x_comp = y_warm.reshape(1, -1)
+        x_comp = self._peak_comp.process(x_comp, SAMPLE_RATE, reset=False)
+        x_comp = self._level_comp.process(x_comp, SAMPLE_RATE, reset=False)
+        y = x_comp.reshape(-1).astype(np.float32, copy=False)
+
+        # Proportional clean makeup gain (+1.8 dB at 100% compressor)
         if self._smooth_comp > 1e-4:
-            y = y * (10.0 ** ((1.5 * self._smooth_comp) / 20.0))
+            y = y * (10.0 ** ((1.8 * self._smooth_comp) / 20.0))
 
+        # 3. Refined dynamic de-esser (5.5-9.5 kHz, sensitive enough for dynamic mics before AGC)
         sib_band, self._sibilant_zi = sosfilt(self._sibilant_sos, y, zi=self._sibilant_zi)
         if enabled and de_esser and self._smooth_scale > 0.01:
             sib_rms = float(np.sqrt(np.mean(sib_band * sib_band) + 1e-12))
             total_rms = float(np.sqrt(np.mean(y * y) + 1e-12))
             sib_ratio = sib_rms / (total_rms + 1e-6)
-            if sib_rms > 0.03 and sib_ratio > 0.30:
-                min_g = 10.0 ** ((-4.5 * self._smooth_scale) / 20.0)
-                target_g = max(min_g, 0.30 / sib_ratio)
+            if sib_rms > 0.006 and sib_ratio > 0.24:
+                min_g = 10.0 ** ((-6.5 * self._smooth_scale) / 20.0)
+                target_g = max(min_g, (0.24 / sib_ratio) ** 1.15)
             else:
                 target_g = 1.0
-            coeff = 0.35 if target_g < self._deess_gain else 0.12
+            coeff = 0.55 if target_g < self._deess_gain else 0.18
             new_g = self._deess_gain + coeff * (target_g - self._deess_gain)
+            ramp = np.linspace(self._deess_gain, new_g, FRAME_SIZE, dtype=np.float32)
+            self._deess_gain = float(new_g)
+            y = y - (1.0 - ramp) * sib_band.astype(np.float32, copy=False)
+        elif abs(1.0 - self._deess_gain) > 1e-4:
+            new_g = self._deess_gain + 0.25 * (1.0 - self._deess_gain)
             ramp = np.linspace(self._deess_gain, new_g, FRAME_SIZE, dtype=np.float32)
             self._deess_gain = float(new_g)
             y = y - (1.0 - ramp) * sib_band.astype(np.float32, copy=False)
